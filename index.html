@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto DJ</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Auto DJ</h1>
+      <p class="sub">Pick a playlist. It plays the best part of each song then fades out and starts the next (one song at a time, no overlap).</p>
+    </header>
+
+    <!-- Step 1: Client ID + sign in -->
+    <section id="login" class="card hidden">
+      <h2>Connect Spotify</h2>
+      <p>Paste the <b>Client ID</b> from your Spotify developer app. It stays in this browser only.</p>
+      <input id="clientId" placeholder="Client ID (32 characters)" autocomplete="off" spellcheck="false">
+      <p class="hint">In your Spotify app settings, add this exact Redirect URI:<br><code id="redirectUri"></code></p>
+      <button id="loginBtn">Sign in with Spotify</button>
+      <p id="loginErr" class="err"></p>
+    </section>
+
+    <!-- Step 2: playlists -->
+    <section id="pick" class="card hidden">
+      <div class="row between">
+        <h2>Your playlists</h2>
+        <button id="logoutBtn" class="ghost">Sign out</button>
+      </div>
+      <p class="hint">Spotify only lets apps read songs from playlists you own or collaborate on.</p>
+      <div id="playlists" class="grid"></div>
+    </section>
+
+    <!-- Step 3: DJ deck -->
+    <section id="deck" class="card hidden">
+      <div class="row between">
+        <h2 id="deckTitle">Now mixing</h2>
+        <button id="backBtn" class="ghost">Playlists</button>
+      </div>
+
+      <div class="settings">
+        <label>Clip length <input id="clipLen" type="range" min="20" max="120" step="5" value="45"> <span id="clipLenVal"></span>s</label>
+        <label>Fade out/in <input id="fadeLen" type="range" min="0" max="12" step="1" value="5"> <span id="fadeLenVal"></span>s</label>
+        <label>Order <select id="orderMode">
+          <option value="smart">Smart (tempo, key, energy)</option>
+          <option value="playlist">Playlist order</option>
+          <option value="shuffle">Shuffle</option>
+        </select></label>
+      </div>
+
+      <div id="now" class="now">
+        <img id="art" alt="">
+        <div class="meta">
+          <div id="trackName" class="tname">Press Start</div>
+          <div id="trackArtist" class="tartist"></div>
+          <div class="bar"><div id="clipBar"></div></div>
+          <div id="clipInfo" class="hint"></div>
+        </div>
+      </div>
+
+      <div class="row controls">
+        <button id="startBtn">Start</button>
+        <button id="pauseBtn" class="ghost" disabled>Pause</button>
+        <button id="skipBtn" class="ghost" disabled>Next</button>
+      </div>
+      <div class="row controls">
+        <span class="hint">Wrong part of the song?</span>
+        <button id="earlierBtn" class="ghost small" disabled>Start 10s earlier</button>
+        <button id="laterBtn" class="ghost small" disabled>Start 10s later</button>
+        <button id="hereBtn" class="ghost small" disabled>Best part starts here</button>
+      </div>
+      <p id="scanInfo" class="hint"></p>
+      <p id="deckErr" class="err"></p>
+
+      <h3>Up next</h3>
+      <ol id="queue"></ol>
+    </section>
+  </main>
+
+  <script src="analyze.js"></script>
+  <script src="app.js"></script>
+  <script src="https://sdk.scdn.co/spotify-player.js"></script>
+</body>
+</html>
