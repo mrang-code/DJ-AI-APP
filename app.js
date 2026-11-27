@@ -185,18 +185,30 @@ const dj = {
   tracks: [], order: [], pos: -1, running: false, busy: false, cue: 0, endAt: 0, token: 0, scanToken: 0,
   get clipMs() { return +$('clipLen').value * 1000; },
   get fadeMs() { return +$('fadeLen').value * 1000; },
+  get autoFade() { return $('autoFade').checked; },
+  plan: null,                                            // how we leave the current song
   get track() { return this.tracks[this.order[this.pos]]; },
 };
 const MAX_VOL = 0.8;
 
+// Equal-power curve (sine/cosine) instead of a straight line: sounds even to the ear,
+// without the "hole" in the middle that a linear fade has.
 async function fade(from, to, ms, token) {
   if (ms <= 0) { await player.setVolume(Math.max(to, 0.0001)); return; }
-  const steps = Math.max(1, Math.round(ms / 100));
+  const steps = Math.max(1, Math.round(ms / 60));
   for (let i = 1; i <= steps; i++) {
     if (token !== dj.token) return;                       // a newer action took over
-    await player.setVolume(Math.max(from + ((to - from) * i) / steps, 0.0001));
+    const x = i / steps;
+    const shape = to > from ? Math.sin((x * Math.PI) / 2) : 1 - Math.cos((x * Math.PI) / 2);
+    await player.setVolume(Math.max(from + (to - from) * shape, 0.0001));
     await sleep(ms / steps);
   }
+}
+async function currentVolume() { try { return await player.getVolume(); } catch { return MAX_VOL; } }
+function transitionFor(pos) {
+  const a = dj.tracks[dj.order[pos]], b = dj.tracks[dj.order[pos + 1]];
+  if (!dj.autoFade) return { style: 'fade', fadeOut: dj.fadeMs, fadeIn: dj.fadeMs };
+  return DJAnalyze.planTransition(a && { features: a.analysis?.features }, b && { features: b.analysis?.features }, dj.fadeMs || 1);
 }
 
 async function playIndex(pos) {
@@ -207,17 +219,33 @@ async function playIndex(pos) {
   const t = dj.track;
   const cue = cueFor(t, dj.clipMs);
   dj.cue = cue.ms;
-  // End on a lyric line boundary near the clip length, so the fade starts between phrases.
+  const enter = pos > 0 ? dj.plan : null;                 // the transition planned when leaving the last song
+  dj.plan = transitionFor(pos);
+  // Where the clip ends. Best: whole 8-bar phrases from the chorus (needs tempo).
+  // Next best: a lyric line boundary. Otherwise: just the clip length.
+  const tempo = t.analysis?.features?.tempo;
+  const anchor = cue.source === 'chorus from lyrics' ? t.analysis.chorus.start : cue.ms;
   const lines = t.analysis?.chorus?.lineTimes;
-  dj.endAt = Math.min(lines ? DJAnalyze.snapToLine(cue.ms + dj.clipMs, lines.filter((x) => x > cue.ms + 15000)) : cue.ms + dj.clipMs, t.duration);
+  dj.endAt = Math.min(
+    DJAnalyze.phraseEnd(anchor, tempo, dj.clipMs, t.duration)
+      ?? (lines ? DJAnalyze.snapToLine(cue.ms + dj.clipMs, lines.filter((x) => x > cue.ms + 15000)) : cue.ms + dj.clipMs),
+    t.duration);
   setNow(t, cue.source);
   renderQueue();
   try {
-    await player.setVolume(dj.fadeMs > 0 ? 0.0001 : MAX_VOL);
+    const fadeIn = enter ? enter.fadeIn : dj.autoFade ? 1500 : dj.fadeMs;
+    if (!enter) await player.setVolume(fadeIn > 0 ? 0.0001 : MAX_VOL);
     const body = JSON.stringify({ uris: [t.uri], position_ms: cue.ms });
     try { await api(`/me/player/play?device_id=${deviceId}`, { method: 'PUT', body }); }
     catch (e) { if (e.status === 404 || e.status === 502) { await sleep(1200); await api(`/me/player/play?device_id=${deviceId}`, { method: 'PUT', body }); } else throw e; }
-    await fade(0, MAX_VOL, dj.fadeMs, token);
+    // Wait until the new song is actually sounding, then bring it up.
+    for (let i = 0; i < 40 && token === dj.token; i++) {
+      const s = await player.getCurrentState();
+      if (s && !s.paused && s.track_window?.current_track?.uri === t.uri) break;
+      await sleep(50);
+    }
+    if (token !== dj.token) return;
+    await fade(await currentVolume(), MAX_VOL, fadeIn, token);
   } catch (e) {
     showErr(e.reason === 'QUOTA_EXCEEDED' ? 'Spotify says this app hit its request limit. Wait a bit and try again.' : 'Could not play ' + t.name + ': ' + e.message);
     if (token === dj.token) { dj.busy = false; return playIndex(pos + 1); }
@@ -225,10 +253,15 @@ async function playIndex(pos) {
   if (token === dj.token) dj.busy = false;
 }
 
-async function next() {
+// Leave the current song. To hide Spotify's start-up delay for the next song, we ask for it
+// when the fade-out is 80% done; the last bit of the fade covers the gap.
+async function next(manual = false) {
   const token = ++dj.token;
   dj.busy = true;
-  await fade(MAX_VOL, 0, dj.fadeMs, token);
+  const out = manual ? Math.min(dj.plan?.fadeOut ?? 1000, 1500) : dj.plan?.fadeOut ?? dj.fadeMs;
+  $('clipInfo').textContent = `Transition: ${dj.plan?.style || 'fade'} into the next song`;
+  const v0 = await currentVolume();
+  await fade(v0, v0 * 0.25, out * 0.8, token);
   if (token !== dj.token) return;
   playIndex(dj.pos + 1);
 }
@@ -242,7 +275,8 @@ setInterval(async () => {
   const span = dj.endAt - dj.cue;
   $('clipBar').style.width = Math.min(100, Math.max(0, ((p - dj.cue) / span) * 100)) + '%';
   const songEnded = s.paused && p === 0 && s.track_window?.previous_tracks?.some((x) => x.uri === dj.track.uri);
-  if (!s.paused && p >= dj.endAt - dj.fadeMs) next();
+  // Start leaving so the fade straddles the phrase boundary.
+  if (!s.paused && p >= dj.endAt - (dj.plan?.fadeOut ?? dj.fadeMs) * 0.5) next();
   else if (songEnded) playIndex(dj.pos + 1);
 }, 250);
 
@@ -289,6 +323,11 @@ function renderQueue() {
     if (k < dj.pos) return;
     const li = document.createElement('li');
     li.textContent = `${dj.tracks[i].name} — ${dj.tracks[i].artist}${trackTags(dj.tracks[i])}`;
+    if (k > 0 && k > dj.pos && dj.autoFade) {
+      const a = dj.tracks[dj.order[k - 1]];
+      const tr = DJAnalyze.planTransition({ features: a.analysis?.features }, { features: dj.tracks[i].analysis?.features }, dj.fadeMs || 1);
+      li.textContent += ` · in by ${tr.style}`;
+    }
     if (k === dj.pos) li.className = 'cur';
     ol.appendChild(li);
   });
@@ -345,7 +384,7 @@ async function scan() {
 }
 function buildOrder() {
   const n = dj.tracks.length, mode = $('orderMode').value;
-  if (mode === 'smart') return DJAnalyze.orderSet(dj.tracks).order;
+  if (mode === 'smart') return DJAnalyze.orderSet(dj.tracks.map((t) => ({ features: t.analysis?.features }))).order;
   const order = [...Array(n).keys()];
   if (mode === 'shuffle') for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
   return order;
@@ -362,12 +401,14 @@ function bindUi() {
   }
   $('loginBtn').onclick = startLogin;
   $('logoutBtn').onclick = logout;
+  $('autoFade').checked = store.get('dj.autoFade', true);
+  $('autoFade').onchange = () => { store.set('dj.autoFade', $('autoFade').checked); renderQueue(); };
   $('orderMode').value = store.get('dj.orderMode', 'smart');
   $('orderMode').onchange = () => { store.set('dj.orderMode', $('orderMode').value); if (!dj.running) { dj.order = buildOrder(); renderQueue(); } };
   $('backBtn').onclick = () => { dj.running = false; dj.token++; dj.scanToken++; player?.pause(); setButtons(); showPlaylists(); };
   $('startBtn').onclick = start;
   $('pauseBtn').onclick = async () => { await player.togglePlay(); const s = await player.getCurrentState(); $('pauseBtn').textContent = s?.paused ? 'Resume' : 'Pause'; };
-  $('skipBtn').onclick = () => next();
+  $('skipBtn').onclick = () => next(true);
   $('earlierBtn').onclick = () => adjustCue(-10000);
   $('laterBtn').onclick = () => adjustCue(10000);
   $('hereBtn').onclick = () => adjustCue(0, true);

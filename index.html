@@ -42,7 +42,8 @@
 
       <div class="settings">
         <label>Clip length <input id="clipLen" type="range" min="20" max="120" step="5" value="45"> <span id="clipLenVal"></span>s</label>
-        <label>Fade out/in <input id="fadeLen" type="range" min="0" max="12" step="1" value="5"> <span id="fadeLenVal"></span>s</label>
+        <label>Max fade <input id="fadeLen" type="range" min="0" max="12" step="1" value="6"> <span id="fadeLenVal"></span>s</label>
+        <label><input id="autoFade" type="checkbox" checked> Beat-timed transitions</label>
         <label>Order <select id="orderMode">
           <option value="smart">Smart (tempo, key, energy)</option>
           <option value="playlist">Playlist order</option>

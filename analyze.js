@@ -138,7 +138,8 @@
     const key = keyDistance(fa && camelot(fa.key, fa.mode), fb && camelot(fb.key, fb.mode));
     const tempo = tempoGap(fa?.tempo, fb?.tempo);
     const energyJump = fa && fb ? Math.abs(fa.energy - fb.energy) : 0.15;
-    return key * 1.0 + tempo * 12 + energyJump * 3;
+    const moodJump = fa && fb ? Math.abs((fa.valence ?? 0.5) - (fb.valence ?? 0.5)) + Math.abs((fa.danceability ?? 0.5) - (fb.danceability ?? 0.5)) : 0.3;
+    return key * 1.0 + tempo * 12 + energyJump * 3 + moodJump * 1.5;
   }
   function setCost(order, tracks) {
     let c = 0;
@@ -184,6 +185,33 @@
     return { order: order.concat(unknown), cost };
   }
 
+  // ---------- Transitions ----------
+  // Picks how to leave song A and enter song B, timed in beats of A's tempo.
+  //   blend: keys and tempos match -> long, smooth fade (8 beats out, 4 in)
+  //   fade:  okay match            -> 4 beats out, 2 in
+  //   drop:  B is much more energetic -> quick 2-beat fade out, B comes in almost at full volume
+  //   cut:   clashing keys/tempos  -> 1 beat out, fast in (a clean cut beats a muddy fade)
+  function planTransition(a, b, maxFadeMs) {
+    const fa = a?.features, fb = b?.features;
+    const beat = fa?.tempo ? 60000 / fa.tempo : 500;
+    const cost = a && b ? transitionCost(a, b) : 3;
+    let style, out, inn;
+    if (fa && fb && fb.energy - fa.energy > 0.25) { style = 'drop'; out = 2 * beat; inn = 250; }
+    else if (cost < 2) { style = 'blend'; out = 8 * beat; inn = 4 * beat; }
+    else if (cost < 4.5) { style = 'fade'; out = 4 * beat; inn = 2 * beat; }
+    else { style = 'cut'; out = beat; inn = 400; }
+    return { style, fadeOut: Math.min(out, maxFadeMs), fadeIn: Math.min(inn, maxFadeMs), beat };
+  }
+
+  // Clip end on the musical grid: whole 8-bar phrases counted from the chorus start
+  // (pop and dance music is built in 8-bar phrases, so this lands on a section change).
+  function phraseEnd(anchorMs, tempo, clipMs, durationMs) {
+    if (!tempo) return null;
+    const phrase = (60000 / tempo) * 4 * 8;
+    const n = Math.max(1, Math.round(clipMs / phrase));
+    return Math.min(anchorMs + n * phrase, durationMs);
+  }
+
   // Snap a time to the nearest lyric line start within ±window, so fades land between phrases.
   function snapToLine(ms, lineTimes, windowMs = 8000) {
     if (!lineTimes?.length) return ms;
@@ -208,6 +236,6 @@
     return result;
   }
 
-  const api = { parseLrc, findChorus, camelot, camelotLabel, keyDistance, tempoGap, targetEnergy, transitionCost, setCost, orderSet, snapToLine, analyzeTrack, fetchLyrics, fetchFeatures, cleanTitle };
+  const api = { parseLrc, findChorus, camelot, camelotLabel, keyDistance, tempoGap, targetEnergy, transitionCost, setCost, orderSet, snapToLine, planTransition, phraseEnd, analyzeTrack, fetchLyrics, fetchFeatures, cleanTitle };
   if (typeof module !== 'undefined') module.exports = api; else root.DJAnalyze = api;
 })(typeof window !== 'undefined' ? window : globalThis);

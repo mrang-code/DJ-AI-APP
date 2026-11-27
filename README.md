@@ -49,20 +49,31 @@ Results are saved in your browser, so a playlist you've scanned before loads ins
 - **Energy shape:** the set starts mid-low, builds to a peak about 70% of the way through, then eases off.
 It builds a first order greedily, then keeps reversing stretches of it whenever that lowers the total "awkwardness" score (a 2-opt search). Songs with no data go at the end. You can switch to playlist order or shuffle.
 
-**3. Play.** For each song: jump to about 1.5s before the chorus, fade in, play your clip length, and end on a lyric line boundary so the fade starts between phrases, fade out, start the next song.
+**3. Play.** For each song: jump to about 1.5s before the chorus, play a whole number of 8-bar phrases (worked out from the tempo, closest to your clip length), then transition so the fade straddles the phrase boundary. Without tempo data it ends on a lyric line boundary instead.
+
+**4. Transitions ("Beat-timed transitions", on by default).** Each change is timed in beats of the outgoing song and picked from how well the two songs fit:
+- **blend** (keys and tempos match): 8 beats out, 4 beats in
+- **fade** (decent match): 4 beats out, 2 in
+- **drop** (next song is much more energetic): 2-beat fade out, next song comes in almost at full volume
+- **cut** (keys or tempos clash): 1 beat out, fast in, because a clean cut sounds better than a muddy fade
+Fades use an equal-power curve, and the next song is requested while the last one is still fading, to hide Spotify's start-up delay. "Max fade" caps every fade. Turn the option off for plain fades of exactly "Max fade".
 
 **Where the start point comes from, best first:** your own pick (buttons on the deck, remembered per song) → the chorus from lyrics → a **guess** of one third into the song (used for instrumentals and songs LRCLIB doesn't know).
 
-## What the mixing can and can't do
+## What the mixing can and can't do (technical limits)
 
-Can: pick the best part, choose an order where keys and tempos flow, shape the energy of the whole set, and fade cleanly at phrase boundaries.
+Can: find the best part, order songs so keys, tempos, energy and mood flow, time transitions to the beat and to phrase boundaries, and pick a transition style per pair.
 
-Can't (Spotify's rules and data, not something we can code around):
-- **Play two songs at once.** Spotify's developer terms ban mixing or overlapping tracks, and the browser player only plays one stream. So there's a short dip in volume between songs, not a blend.
-- **Beat-match or change tempo/pitch.** Spotify doesn't let apps alter the audio, and we have no beat positions to line up.
-- **Analyse the audio itself.** Spotify's terms forbid it, which is why the chorus comes from lyrics data instead.
+Can't, with one Spotify account in a browser:
+- **Overlap two songs.** One Spotify account plays one stream at a time; starting a second player stops the first. A true overlapping crossfade would need a second Premium account driving a second "deck". That's possible to build as an experiment.
+- **Beat-match by changing speed or pitch.** Spotify's audio is encrypted inside its player. The app can't touch the audio itself, only play, seek and set volume.
+- **Line up exact beats.** There's no beat-position data, so timing comes from tempo plus lyric timestamps, which is close but not sample-accurate.
+
+## Spotify account limits
+
 - **Only your own playlists.** Since Feb 2026 Spotify only lets apps read the songs of playlists you own or collaborate on. Others show as "(not yours)". Copy one into a new playlist of your own to use it.
 - **Up to 5 users.** A new developer app in Spotify's "development mode" can only be used by its owner plus up to 5 people you add in the dashboard.
+- **Premium** is needed to play music in the browser.
 
 ## Open questions
 
